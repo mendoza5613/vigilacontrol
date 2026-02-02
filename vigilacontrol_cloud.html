@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VigilaControl 2026 - Auditor Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <!-- Librería para exportar PDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.23/jspdf.plugin.autotable.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;600;700;800&display=swap');
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #f8fafc; color: #0f172a; }
+        .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; background-color: #e2e8f0; border: 1px solid #e2e8f0; }
+        .calendar-day { background-color: white; min-height: 110px; padding: 8px; transition: all 0.2s; position: relative; }
+        .shift-tag { font-size: 0.65rem; padding: 3px 6px; border-radius: 6px; margin-top: 4px; font-weight: 700; display: block; border-left: 3px solid transparent; }
+        .bg-vigilador { background-color: #f0fdf4; color: #166534; border-left-color: #22c55e; }
+        .bg-especial { background-color: #eff6ff; color: #1e40af; border-left-color: #3b82f6; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        #loading-overlay { position: fixed; inset: 0; background: white; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 50; align-items: center; justify-content: center; padding: 20px; backdrop-filter: blur(4px); }
+        .modal.active { display: flex; }
+        .copy-toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #0f172a; color: white; padding: 12px 24px; border-radius: 12px; font-size: 12px; font-weight: bold; z-index: 200; display: none; animation: slideUp 0.3s ease; }
+        @keyframes slideUp { from { transform: translate(-50%, 50px); opacity: 0; } to { transform: translate(-50%, 0); opacity: 1; } }
+    </style>
+</head>
+<body class="p-4 md:p-6 pb-24">
+
+    <!-- Toast de Notificación -->
+    <div id="copyToast" class="copy-toast shadow-xl">
+        <i class="ph-bold ph-check-circle text-emerald-400 mr-2"></i> Reporte copiado al portapapeles
+    </div>
+
+    <!-- Pantalla de Carga -->
+    <div id="loading-overlay">
+        <div class="w-12 h-12 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mb-4"></div>
+        <p class="text-xs font-black text-slate-400 uppercase tracking-widest text-center">Iniciando Sistema de Auditoría Cloud...</p>
+    </div>
+
+    <!-- Modal para Novedades -->
+    <div id="modalNovedad" class="modal">
+        <div class="bg-white w-full max-w-md rounded-[2rem] p-8 shadow-2xl">
+            <h2 class="text-xl font-bold mb-2 flex items-center gap-2">
+                <i class="ph-bold ph-notebook text-indigo-600"></i> Registrar Novedad
+            </h2>
+            <p id="targetName" class="text-[10px] text-slate-400 font-bold uppercase mb-4 tracking-tighter"></p>
+            <input type="hidden" id="targetId">
+            <textarea id="novedadText" placeholder="Describe lo ocurrido detalladamente..." class="w-full h-32 p-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none text-sm mb-4"></textarea>
+            <div class="flex gap-3">
+                <button onclick="closeModal()" class="flex-1 py-3 bg-slate-100 rounded-xl font-bold text-slate-600">Cancelar</button>
+                <button onclick="saveNovedad()" class="flex-1 py-3 bg-indigo-600 rounded-xl font-bold text-white shadow-lg shadow-indigo-200">Guardar</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="max-w-[1700px] mx-auto">
+        
+        <!-- Header Principal -->
+        <div class="bg-white p-6 rounded-[2rem] border border-slate-200 mb-6 flex flex-col md:flex-row justify-between items-center gap-4 shadow-sm">
+            <div class="flex items-center gap-4">
+                <div class="w-14 h-14 bg-indigo-600 rounded-2xl flex items-center justify-center shadow-lg shadow-indigo-100">
+                    <i class="ph-fill ph-shield-check text-2xl text-white"></i>
+                </div>
+                <div>
+                    <h1 class="text-2xl font-extrabold tracking-tight">VigilaControl <span class="text-indigo-600">Auditor</span></h1>
+                    <p id="user-display" class="text-slate-500 text-[10px] font-bold uppercase tracking-wider">Cargando identidad...</p>
+                </div>
+            </div>
+            
+            <div class="flex flex-wrap items-center justify-center gap-3">
+                <button onclick="copyToClipboard()" class="bg-indigo-50 text-indigo-700 px-4 py-2 rounded-xl text-[10px] font-bold flex items-center gap-2 border border-indigo-100 hover:bg-indigo-100 transition-colors">
+                    <i class="ph-bold ph-copy"></i> COPIAR DASHBOARD
+                </button>
+                <button onclick="exportarPDF()" class="bg-slate-900 text-white px-4 py-2 rounded-xl text-[10px] font-bold flex items-center gap-2 hover:bg-slate-800 transition-colors">
+                    <i class="ph-bold ph-file-pdf"></i> EXPORTAR PDF
+                </button>
+                <div class="bg-slate-50 px-4 py-2 rounded-xl border border-slate-200">
+                    <span class="text-[10px] font-black text-slate-400 uppercase block mb-1">Período Operativo</span>
+                    <div class="flex gap-2 items-center text-xs font-bold">
+                        <input type="date" id="dateFrom" class="bg-transparent outline-none">
+                        <span class="text-slate-300">/</span>
+                        <input type="date" id="dateTo" class="bg-transparent outline-none">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Dashboard de Métricas Críticas -->
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 text-center shadow-sm">
+                <p class="text-[9px] font-black text-slate-400 uppercase mb-1">Eficiencia Global</p>
+                <p id="stat-efectividad" class="text-2xl font-black text-indigo-600">0%</p>
+            </div>
+            <div class="bg-red-50 p-5 rounded-2xl border border-red-100 text-center">
+                <p class="text-[9px] font-black text-red-400 uppercase mb-1">Quejas de Clientes</p>
+                <p id="stat-quejas" class="text-2xl font-black text-red-600">0</p>
+            </div>
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 text-center">
+                <p class="text-[9px] font-black text-slate-400 uppercase mb-1">Auditorías Realizadas</p>
+                <p id="stat-novedades" class="text-2xl font-black text-slate-800">0</p>
+            </div>
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 text-center shadow-sm">
+                <p class="text-[9px] font-black text-slate-400 uppercase mb-1">Hs Extra Acum.</p>
+                <p id="stat-nocturnas" class="text-2xl font-black text-blue-700">0</p>
+            </div>
+            <div class="bg-emerald-600 p-5 rounded-2xl text-center text-white shadow-lg shadow-emerald-100">
+                <p class="text-[9px] font-black text-emerald-100 uppercase mb-1">Bonos Desempeño</p>
+                <p id="stat-positivos" class="text-2xl font-black">0</p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <!-- Sidebar: Personal y Feed -->
+            <div class="lg:col-span-4 space-y-6">
+                <div class="bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm">
+                    <div class="flex justify-between items-center mb-6">
+                        <h2 class="text-xs font-black text-slate-400 uppercase tracking-widest italic">Personal Activo</h2>
+                        <button onclick="addEmpleado()" class="bg-indigo-600 text-white p-2 rounded-lg text-xs hover:bg-indigo-700">
+                            <i class="ph-bold ph-plus"></i>
+                        </button>
+                    </div>
+                    <div id="empleadosList" class="space-y-4 max-h-[500px] overflow-y-auto no-scrollbar pr-2"></div>
+                </div>
+
+                <div class="bg-slate-900 p-6 rounded-[2rem] text-white">
+                    <div class="flex justify-between items-center mb-4">
+                        <h2 class="text-xs font-black text-slate-500 uppercase tracking-widest">Diario de Auditoría</h2>
+                        <button onclick="copyNovedades()" class="text-[9px] font-bold text-indigo-400 hover:text-white uppercase">Copiar Novedades</button>
+                    </div>
+                    <div id="novedadesFeed" class="space-y-4 text-[10px]">
+                        <p class="text-slate-500 italic">No hay registros hoy...</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Main: Calendario y Gastos -->
+            <div class="lg:col-span-8 space-y-6">
+                <div class="bg-white rounded-[2rem] border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b bg-slate-50 flex justify-between items-center">
+                        <h3 class="text-xs font-black text-slate-500 uppercase tracking-widest">Planilla de Turnos Rotativos</h3>
+                        <input type="month" id="monthInput" onchange="generateCalendar()" class="text-xs font-bold bg-white border rounded-lg p-2 outline-none">
+                    </div>
+                    <div id="calendarBody" class="calendar-grid"></div>
+                </div>
+
+                <div class="bg-white p-6 rounded-[2rem] border border-slate-200">
+                    <h3 class="text-xs font-black text-slate-400 uppercase mb-4">Proyección de Sueldos y Bonos (ARS)</h3>
+                    <div id="reporteArea" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot, updateDoc, deleteDoc, addDoc, query } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'vigilacontrol-2026-pro';
+
+        let currentUser = null;
+        let localData = [];
+        const REF_DATE = new Date(2024, 0, 1);
+        const TEAMS = ['A', 'B', 'C', 'D'];
+
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                currentUser = user;
+                document.getElementById('user-display').innerText = `ID AUDITOR: ${user.uid}`;
+                document.getElementById('loading-overlay').style.display = 'none';
+                startSync();
+            } else {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            }
+        });
+
+        function startSync() {
+            if (!currentUser) return;
+            const col = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'empleados');
+            onSnapshot(col, (snap) => {
+                localData = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                renderEverything();
+            }, (err) => {
+                console.error("Error en sincronización:", err);
+            });
+        }
+
+        window.addEmpleado = async () => {
+            const nom = prompt("Nombre completo del vigilador:");
+            const eq = prompt("Equipo asignado (A, B, C o D):")?.toUpperCase();
+            if (nom && TEAMS.includes(eq)) {
+                await addDoc(collection(db, 'artifacts', appId, 'users', currentUser.uid, 'empleados'), {
+                    nombre: nom.toUpperCase(),
+                    equipo: eq,
+                    tardanzas: 0, nocturnas: 0, quejas: 0, positivos: 0, novedades: [],
+                    createdAt: Date.now()
+                });
+            } else {
+                alert("Datos inválidos. El equipo debe ser A, B, C o D.");
+            }
+        };
+
+        window.openNovedad = (id, nombre) => {
+            document.getElementById('targetId').value = id;
+            document.getElementById('targetName').innerText = `PERSONAL: ${nombre}`;
+            document.getElementById('modalNovedad').classList.add('active');
+        };
+
+        window.closeModal = () => {
+            document.getElementById('modalNovedad').classList.remove('active');
+            document.getElementById('novedadText').value = '';
+        };
+
+        window.saveNovedad = async () => {
+            const id = document.getElementById('targetId').value;
+            const text = document.getElementById('novedadText').value;
+            if(!text) return;
+            const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'empleados', id);
+            const emp = localData.find(e => e.id === id);
+            const nuevasNovedades = [...(emp.novedades || []), { fecha: new Date().toLocaleString(), texto: text }];
+            await updateDoc(docRef, { novedades: nuevasNovedades });
+            closeModal();
+        };
+
+        window.updateVal = async (id, field, delta) => {
+            const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'empleados', id);
+            const emp = localData.find(e => e.id === id);
+            await updateDoc(docRef, { [field]: Math.max(0, (emp[field] || 0) + delta) });
+        };
+
+        window.showToast = () => {
+            const toast = document.getElementById('copyToast');
+            toast.style.display = 'block';
+            setTimeout(() => { toast.style.display = 'none'; }, 2500);
+        };
+
+        // Copiar Resumen Dashboard
+        window.copyToClipboard = () => {
+            let text = `📊 *REPORTE VIGILACONTROL AUDITORIA*\n`;
+            text += `📅 Fecha: ${new Date().toLocaleDateString()}\n`;
+            text += `--------------------------------\n`;
+            text += `📈 Score Global: ${document.getElementById('stat-efectividad').innerText}\n`;
+            text += `🚨 Quejas Totales: ${document.getElementById('stat-quejas').innerText}\n`;
+            text += `📝 Auditorías Mes: ${document.getElementById('stat-novedades').innerText}\n`;
+            text += `--------------------------------\n`;
+            text += `👥 *DETALLE DE SCORE POR PERSONAL:*\n`;
+            
+            localData.forEach(e => {
+                const ef = Math.min(100, Math.max(0, 100 - (e.tardanzas*5) - (e.quejas*15) + (e.positivos*10)));
+                const status = ef < 70 ? '🔴' : '🟢';
+                text += `${status} ${e.nombre} (Eq ${e.equipo}): ${ef}% Desempeño\n`;
+            });
+
+            const dummy = document.createElement("textarea");
+            document.body.appendChild(dummy);
+            dummy.value = text;
+            dummy.select();
+            document.execCommand("copy");
+            document.body.removeChild(dummy);
+            showToast();
+        };
+
+        // Copiar Novedades
+        window.copyNovedades = () => {
+            let text = `📝 *DIARIO DE NOVEDADES - VIGILACONTROL*\n\n`;
+            localData.forEach(e => {
+                if(e.novedades && e.novedades.length > 0) {
+                    text += `👤 *${e.nombre}:*\n`;
+                    e.novedades.slice(-5).forEach(n => {
+                        text += `  • [${n.fecha}] ${n.texto}\n`;
+                    });
+                    text += `\n`;
+                }
+            });
+            
+            const dummy = document.createElement("textarea");
+            document.body.appendChild(dummy);
+            dummy.value = text;
+            dummy.select();
+            document.execCommand("copy");
+            document.body.removeChild(dummy);
+            showToast();
+        };
+
+        function renderEverything() {
+            const list = document.getElementById('empleadosList');
+            const feed = document.getElementById('novedadesFeed');
+            const reporte = document.getElementById('reporteArea');
+            list.innerHTML = ''; feed.innerHTML = ''; reporte.innerHTML = '';
+
+            let totalQuejas = 0, totalNovedades = 0, totalNoc = 0, totalPos = 0, totalEf = 0;
+
+            localData.forEach(e => {
+                const ef = Math.min(100, Math.max(0, 100 - (e.tardanzas*5) - (e.quejas*15) + (e.positivos*10)));
+                totalQuejas += e.quejas; totalNoc += e.nocturnas; totalPos += e.positivos; 
+                totalEf += ef; totalNovedades += (e.novedades?.length || 0);
+
+                // Crear tarjeta de empleado
+                const card = document.createElement('div');
+                card.className = "bg-slate-50 p-4 rounded-2xl border border-slate-100 shadow-sm";
+                card.innerHTML = `
+                    <div class="flex justify-between items-center mb-3">
+                        <h4 class="text-xs font-black text-slate-800">${e.nombre} <span class="text-indigo-600 ml-2">EQ ${e.equipo}</span></h4>
+                        <span class="text-xs font-black ${ef < 70 ? 'text-red-500' : 'text-emerald-600'}">${ef}%</span>
+                    </div>
+                    <div class="grid grid-cols-4 gap-1 mb-3">
+                        <button onclick="updateVal('${e.id}', 'nocturnas', 1)" class="bg-white p-1 rounded border text-[8px] font-bold">HS NOC: ${e.nocturnas}</button>
+                        <button onclick="updateVal('${e.id}', 'quejas', 1)" class="bg-red-50 p-1 rounded border border-red-100 text-[8px] font-bold text-red-600">QUEJA: ${e.quejas}</button>
+                        <button onclick="updateVal('${e.id}', 'positivos', 1)" class="bg-emerald-50 p-1 rounded border border-emerald-100 text-[8px] font-bold text-emerald-600">BONO: ${e.positivos}</button>
+                        <button onclick="openNovedad('${e.id}', '${e.nombre}')" class="bg-slate-900 text-white p-1 rounded text-[8px] font-bold">REPORTE</button>
+                    </div>
+                `;
+                list.appendChild(card);
+
+                // Feed de Novedades
+                (e.novedades || []).slice(-3).reverse().forEach(n => {
+                    const nItem = document.createElement('div');
+                    nItem.className = "border-l-2 border-indigo-500 pl-3 mb-4 bg-slate-800/50 p-2 rounded-r-lg";
+                    nItem.innerHTML = `<p class="font-bold text-indigo-400 text-[9px]">${e.nombre.split(' ')[0]} - ${n.fecha}</p><p class="text-slate-200 mt-1 italic">"${n.texto}"</p>`;
+                    feed.appendChild(nItem);
+                });
+
+                // Calculo de gastos proyectados
+                const base = 850000;
+                const bonus = e.nocturnas * 6500 + e.positivos * 15000;
+                const desc = e.quejas * 25000 + e.tardanzas * 8000;
+                const final = base + bonus - desc;
+
+                const rItem = document.createElement('div');
+                rItem.className = "bg-slate-50 p-4 rounded-xl border border-slate-100 flex justify-between items-center";
+                rItem.innerHTML = `
+                    <div><p class="text-[10px] font-bold text-slate-800">${e.nombre}</p><p class="text-[8px] text-slate-400 uppercase">Proyección Neta</p></div>
+                    <p class="text-sm font-black text-indigo-600">$${Math.round(final).toLocaleString()}</p>
+                `;
+                reporte.appendChild(rItem);
+            });
+
+            document.getElementById('stat-quejas').innerText = totalQuejas;
+            document.getElementById('stat-novedades').innerText = totalNovedades;
+            document.getElementById('stat-nocturnas').innerText = totalNoc;
+            document.getElementById('stat-positivos').innerText = totalPos;
+            document.getElementById('stat-efectividad').innerText = Math.round(totalEf / (localData.length || 1)) + "%";
+            generateCalendar();
+        }
+
+        window.generateCalendar = () => {
+            const val = document.getElementById('monthInput').value;
+            if (!val) return;
+            const [year, month] = val.split('-').map(Number);
+            const container = document.getElementById('calendarBody');
+            container.innerHTML = '';
+            const first = new Date(year, month - 1, 1).getDay();
+            const days = new Date(year, month, 0).getDate();
+            
+            for (let i = 0; i < (first === 0 ? 6 : first - 1); i++) {
+                container.appendChild(document.createElement('div')).className = 'calendar-day bg-slate-50/10';
+            }
+            
+            for (let d = 1; d <= days; d++) {
+                const cell = document.createElement('div');
+                cell.className = 'calendar-day text-[9px] font-bold text-slate-400';
+                cell.innerText = d;
+                const date = new Date(year, month - 1, d);
+                localData.forEach(e => {
+                    const eqIdx = TEAMS.indexOf(e.equipo);
+                    const diff = Math.floor((date.getTime() - REF_DATE.getTime()) / 86400000);
+                    if (((diff + (eqIdx * 2)) % 4) < 2) {
+                        const tag = document.createElement('div');
+                        tag.className = `shift-tag ${eqIdx % 2 === 0 ? 'bg-vigilador' : 'bg-especial'} truncate`;
+                        tag.innerText = e.nombre.split(' ')[0];
+                        cell.appendChild(tag);
+                    }
+                });
+                container.appendChild(cell);
+            }
+        };
+
+        window.exportarPDF = () => {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            doc.setFontSize(22);
+            doc.text("VigilaControl 2026 - Informe Auditor", 20, 20);
+            doc.setFontSize(10);
+            doc.text(`Fecha de Emisión: ${new Date().toLocaleString()}`, 20, 30);
+            doc.text(`Auditor: ${currentUser.uid}`, 20, 36);
+            
+            const tableData = localData.map(e => [
+                e.nombre, e.equipo, e.nocturnas, e.quejas, e.positivos, 
+                Math.min(100, Math.max(0, 100 - (e.tardanzas*5) - (e.quejas*15) + (e.positivos*10))) + "%"
+            ]);
+            
+            doc.autoTable({ 
+                startY: 45, 
+                head: [['Nombre Vigilador', 'Eq', 'Hs Noct', 'Quejas', 'Logros', 'Score']], 
+                body: tableData,
+                theme: 'striped',
+                headStyles: { fillColor: [79, 70, 229] }
+            });
+            
+            doc.save(`auditoria_vigilacontrol_${new Date().toISOString().split('T')[0]}.pdf`);
+        };
+
+        const hoy = new Date();
+        document.getElementById('monthInput').value = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+    </script>
+</body>
+</html>
